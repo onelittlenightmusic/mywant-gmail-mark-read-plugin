@@ -1,0 +1,126 @@
+wantType:
+  metadata:
+    name: gmail_mark_read
+    title: Gmail Mark Read
+    description: |
+      Marks a specific email as read using the mark-read skill.
+      Calls python3 ~/.mywant/skills/mark-read/main.py <no>.
+      Requires list-unread-gmail to have been run first (uses /tmp/gmail_unread_list.json).
+      Completes after a single execution.
+    version: '1.0'
+    category: gmail
+    pattern: independent
+
+  finalResultField: summary
+
+  achievedWhen:
+    field: status
+    operator: "!="
+    value: "pending"
+
+  parameters:
+    - name: no
+      description: Email number from list-unread-gmail output
+      type: int
+      required: true
+      example: 3
+
+  state:
+    - name: "no"
+      description: Email number to mark as read (copied from param)
+      type: int
+      label: current
+      persistent: false
+      initialValue: 0
+
+    - name: status
+      description: Execution status (pending, done, failed)
+      type: string
+      label: current
+      persistent: true
+      initialValue: "pending"
+
+    - name: error
+      description: Error message if execution failed
+      type: string
+      label: current
+      persistent: true
+      initialValue: ""
+
+    - name: summary
+      description: Summary of what was marked read
+      type: string
+      label: current
+      persistent: true
+      initialValue: ""
+
+    - name: marked_no
+      description: The email number that was marked read
+      type: int
+      label: current
+      persistent: true
+      initialValue: 0
+      onFetchData: "marked_no"
+
+    - name: subject
+      description: Subject of the marked email
+      type: string
+      label: current
+      persistent: true
+      initialValue: ""
+      onFetchData: "subject"
+
+    - name: sender
+      description: Sender of the marked email
+      type: string
+      label: current
+      persistent: true
+      initialValue: ""
+      onFetchData: "sender"
+
+    - name: date
+      description: Date of the marked email
+      type: string
+      label: current
+      persistent: true
+      initialValue: ""
+      onFetchData: "date"
+
+  onInitialize:
+    params:
+      "no": "no"
+    current:
+      status: "pending"
+
+  inlineAgents:
+    - name: run_mark_read
+      type: do
+      runtime: shell
+      script: |
+        #!/bin/sh
+        NO=$(jq -r '.no // ""' "$MYWANT_CURRENT_FILE")
+
+        OUTPUT=$(python3 ~/.mywant/skills/mark-read/main.py "$NO" 2>/dev/null)
+        EXIT_CODE=$?
+
+        if [ $EXIT_CODE -eq 0 ]; then
+          SUBJECT=$(printf '%s' "$OUTPUT" | python3 -c "import json,sys; print(json.load(sys.stdin).get('subject',''))" 2>/dev/null)
+          SUMMARY="Marked #${NO} as read: ${SUBJECT}"
+          ESCAPED_SUMMARY=$(printf '%s' "$SUMMARY" | python3 -c "import json,sys; print(json.dumps(sys.stdin.read()))")
+          printf '{"json_data": %s, "current_updates": {"status": "done", "summary": %s}}' "$OUTPUT" "$ESCAPED_SUMMARY"
+        else
+          ERROR_MSG=$(printf '%s' "$OUTPUT" | python3 -c "import json,sys; d=json.load(sys.stdin); print(d.get('error','unknown error'))" 2>/dev/null || echo "mark-read script failed")
+          ESCAPED=$(printf '%s' "$ERROR_MSG" | python3 -c "import json,sys; print(json.dumps(sys.stdin.read()))")
+          printf '{"current_updates": {"error": %s, "status": "failed"}}' "$ESCAPED"
+        fi
+
+  examples:
+    - name: Mark Email 3 as Read
+      description: Mark the third email as read
+      want:
+        metadata:
+          name: mark_email_3
+          type: gmail_mark_read
+        spec:
+          params:
+            "no": 3
