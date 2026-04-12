@@ -119,8 +119,6 @@ wantType:
       onFetchData: "date"
 
   onInitialize:
-    params:
-      "no": "no"
     current:
       status: "pending"
       skill_path: "~/.mywant/custom-types/mywant-gmail-mark-read-plugin/main.py"
