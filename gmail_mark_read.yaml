@@ -4,7 +4,7 @@ wantType:
     title: Gmail Mark Read
     description: |
       Marks a specific email as read using the mark-read skill.
-      Calls python3 ~/.mywant/skills/mark-read/main.py <no>.
+      Calls python3 ~/.mywant/custom-types/mywant-gmail-mark-read-plugin/main.py <no>.
       Requires list-unread-gmail to have been run first (uses /tmp/gmail_unread_list.json).
       Completes after a single execution.
     version: '1.0'
@@ -26,6 +26,34 @@ wantType:
       example: 3
 
   state:
+    - name: skill_timeout_seconds
+      description: Max seconds to wait for the skill script to complete (default 120)
+      type: int
+      label: goal
+      persistent: false
+      initialValue: 120
+
+    - name: skill_path
+      description: Path to the MRS skill script (set by onInitialize)
+      type: string
+      label: current
+      persistent: false
+      initialValue: ""
+
+    - name: skill_args_keys
+      description: Space-separated state field names used as positional CLI args
+      type: string
+      label: current
+      persistent: false
+      initialValue: ""
+
+    - name: mrs_raw_output
+      description: Raw JSON output from the MRS skill (source for fetchFrom fields)
+      type: object
+      label: current
+      persistent: false
+      initialValue: null
+
     - name: "no"
       description: Email number to mark as read (copied from param)
       type: int
@@ -60,6 +88,7 @@ wantType:
       label: current
       persistent: true
       initialValue: 0
+      fetchFrom: mrs_raw_output
       onFetchData: "marked_no"
 
     - name: subject
@@ -68,6 +97,7 @@ wantType:
       label: current
       persistent: true
       initialValue: ""
+      fetchFrom: mrs_raw_output
       onFetchData: "subject"
 
     - name: sender
@@ -76,6 +106,7 @@ wantType:
       label: current
       persistent: true
       initialValue: ""
+      fetchFrom: mrs_raw_output
       onFetchData: "sender"
 
     - name: date
@@ -84,6 +115,7 @@ wantType:
       label: current
       persistent: true
       initialValue: ""
+      fetchFrom: mrs_raw_output
       onFetchData: "date"
 
   onInitialize:
@@ -91,28 +123,11 @@ wantType:
       "no": "no"
     current:
       status: "pending"
+      skill_path: "~/.mywant/custom-types/mywant-gmail-mark-read-plugin/main.py"
+      skill_args_keys: "no"
 
-  inlineAgents:
-    - name: run_mark_read
-      type: do
-      runtime: shell
-      script: |
-        #!/bin/sh
-        NO=$(jq -r '.no // ""' "$MYWANT_CURRENT_FILE")
-
-        OUTPUT=$(python3 ~/.mywant/skills/mark-read/main.py "$NO" 2>/dev/null)
-        EXIT_CODE=$?
-
-        if [ $EXIT_CODE -eq 0 ]; then
-          SUBJECT=$(printf '%s' "$OUTPUT" | python3 -c "import json,sys; print(json.load(sys.stdin).get('subject',''))" 2>/dev/null)
-          SUMMARY="Marked #${NO} as read: ${SUBJECT}"
-          ESCAPED_SUMMARY=$(printf '%s' "$SUMMARY" | python3 -c "import json,sys; print(json.dumps(sys.stdin.read()))")
-          printf '{"json_data": %s, "current_updates": {"status": "done", "summary": %s}}' "$OUTPUT" "$ESCAPED_SUMMARY"
-        else
-          ERROR_MSG=$(printf '%s' "$OUTPUT" | python3 -c "import json,sys; d=json.load(sys.stdin); print(d.get('error','unknown error'))" 2>/dev/null || echo "mark-read script failed")
-          ESCAPED=$(printf '%s' "$ERROR_MSG" | python3 -c "import json,sys; print(json.dumps(sys.stdin.read()))")
-          printf '{"current_updates": {"error": %s, "status": "failed"}}' "$ESCAPED"
-        fi
+  requires:
+    - do_mrs_agent
 
   examples:
     - name: Mark Email 3 as Read
