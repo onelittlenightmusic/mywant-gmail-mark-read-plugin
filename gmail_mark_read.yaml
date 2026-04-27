@@ -21,33 +21,12 @@ wantType:
       example: 3
 
   state:
-    - name: skill_timeout_seconds
-      description: Max seconds to wait for the skill script to complete (default 120)
-      type: int
-      label: goal
-      persistent: false
-      initialValue: 120
-
-    - name: skill_path
-      description: Path to the MRS skill script (set by onInitialize)
-      type: string
-      label: current
-      persistent: false
-      initialValue: ""
-
     - name: skill_args_keys
       description: Space-separated state field names used as positional CLI args
       type: string
       label: current
       persistent: false
       initialValue: ""
-
-    - name: mrs_raw_output
-      description: Raw JSON output from the MRS skill (source for fetchFrom fields)
-      type: object
-      label: current
-      persistent: false
-      initialValue: null
 
     - name: "no"
       description: Email number to mark as read (copied from param)
@@ -76,8 +55,6 @@ wantType:
       label: current
       persistent: true
       initialValue: 0
-      fetchFrom: mrs_raw_output
-      onFetchData: "marked_no"
 
     - name: subject
       description: Subject of the marked email
@@ -85,8 +62,6 @@ wantType:
       label: current
       persistent: true
       initialValue: ""
-      fetchFrom: mrs_raw_output
-      onFetchData: "subject"
 
     - name: sender
       description: Sender of the marked email
@@ -94,8 +69,6 @@ wantType:
       label: current
       persistent: true
       initialValue: ""
-      fetchFrom: mrs_raw_output
-      onFetchData: "sender"
 
     - name: date
       description: Date of the marked email
@@ -103,8 +76,6 @@ wantType:
       label: current
       persistent: true
       initialValue: ""
-      fetchFrom: mrs_raw_output
-      onFetchData: "date"
 
   finalizeWhen:
     achieved:
@@ -118,11 +89,10 @@ wantType:
 
   onInitialize:
     current:
-      skill_path: "~/.mywant/custom-types/mywant-gmail-mark-read-plugin/main.py"
       skill_args_keys: "no"
 
   requires:
-    - do_mrs_agent
+    - gmail_mark_read
 
   examples:
     - name: Mark Email 3 as Read

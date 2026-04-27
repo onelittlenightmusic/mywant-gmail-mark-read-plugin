@@ -1,0 +1,29 @@
+agent:
+  metadata:
+    name: gmail_mark_read_agent
+    capability: gmail_mark_read
+    type: do
+  script:
+    path: ./main.py
+    timeout_seconds: 120
+  state_updates:
+    - name: marked_no
+      type: int
+      label: current
+      persistent: true
+      onFetchData: "marked_no"
+    - name: subject
+      type: string
+      label: current
+      persistent: true
+      onFetchData: "subject"
+    - name: sender
+      type: string
+      label: current
+      persistent: true
+      onFetchData: "sender"
+    - name: date
+      type: string
+      label: current
+      persistent: true
+      onFetchData: "date"
