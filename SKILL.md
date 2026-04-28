@@ -8,7 +8,6 @@ compatibility:
     - Chrome with remote debugging on port 9222
     - /tmp/gmail_unread_list.json (mywant-gmail-list-unread-plugin の出力)
 metadata:
-  output-format: json
   json-schema: see "出力JSON形式" section below
 ---
 
