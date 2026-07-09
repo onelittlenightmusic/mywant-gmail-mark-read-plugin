@@ -14,35 +14,12 @@ list-unread-gmail が保存したキャッシュ /tmp/gmail_unread_list.json を
 import json
 import os
 import sys
-import urllib.request
 from pathlib import Path
 
+sys.path.insert(0, os.path.expanduser("~/.mywant/custom-types/shared"))
+from mywant_browser_run import browser_run, xpath_literal  # noqa: E402
+
 CACHE_FILE = "/tmp/gmail_unread_list.json"
-MYWANT_API = os.environ.get("MYWANT_URL", "http://localhost:8080")
-
-
-def browser_run(url, steps, keep_open=False, background=True, timeout_ms=90000):
-    """Runs steps (a @puppeteer/replay UserFlow's Step[] JSON, plus our
-    read/readAll/loop/etc. customStep extensions) against url via the mywant
-    browser extension — the CDP-free replacement for
-    playwright.chromium.connect_over_cdp. See engine/server/handlers_web_wants.go's
-    browserRun and mcp/playwright-app/webext-src/browser-run-interpreter.ts.
-    background=True (default) opens the tab without stealing focus."""
-    payload = json.dumps({
-        "url": url, "steps": steps, "keep_open": keep_open,
-        "background": background, "timeout_ms": timeout_ms,
-    }).encode()
-    req = urllib.request.Request(
-        f"{MYWANT_API}/api/v1/web-wants/browser-run",
-        data=payload,
-        headers={"Content-Type": "application/json"},
-        method="POST",
-    )
-    with urllib.request.urlopen(req, timeout=(timeout_ms / 1000) + 10) as r:
-        data = json.loads(r.read())
-    if data.get("error"):
-        raise RuntimeError(data["error"])
-    return data.get("result", {})
 
 
 def report_progress(percentage, message=""):
@@ -59,18 +36,6 @@ def load_cache() -> list[dict]:
     if not p.exists():
         error_out("メールリストが見つかりません。先に list-unread-gmail を実行してください。")
     return json.loads(p.read_text(encoding="utf-8"))
-
-
-def xpath_literal(s: str) -> str:
-    """XPath 1.0 has no string-literal escape, so a value containing both
-    quote types needs the concat() trick — same problem CSS/SQL string
-    literals have, just without a backslash escape to fall back on."""
-    if "'" not in s:
-        return f"'{s}'"
-    if '"' not in s:
-        return f'"{s}"'
-    parts = s.split("'")
-    return "concat(" + ", \"'\", ".join(f"'{p}'" for p in parts) + ")"
 
 
 def mark_email_read(email: dict) -> None:
