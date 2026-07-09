@@ -12,18 +12,37 @@ list-unread-gmail が保存したキャッシュ /tmp/gmail_unread_list.json を
 }
 """
 import json
+import os
 import sys
+import urllib.request
 from pathlib import Path
-try:
-    from playwright.sync_api import sync_playwright, TimeoutError as PlaywrightTimeout
-except ImportError:
-    print(json.dumps({
-        "error": "playwright module not found. Install with: pip3 install playwright && playwright install chromium"
-    }, ensure_ascii=False))
-    sys.exit(1)
 
-CDP_URL = "http://127.0.0.1:9222"
 CACHE_FILE = "/tmp/gmail_unread_list.json"
+MYWANT_API = os.environ.get("MYWANT_URL", "http://localhost:8080")
+
+
+def browser_run(url, steps, keep_open=False, background=True, timeout_ms=90000):
+    """Runs steps (a @puppeteer/replay UserFlow's Step[] JSON, plus our
+    read/readAll/loop/etc. customStep extensions) against url via the mywant
+    browser extension — the CDP-free replacement for
+    playwright.chromium.connect_over_cdp. See engine/server/handlers_web_wants.go's
+    browserRun and mcp/playwright-app/webext-src/browser-run-interpreter.ts.
+    background=True (default) opens the tab without stealing focus."""
+    payload = json.dumps({
+        "url": url, "steps": steps, "keep_open": keep_open,
+        "background": background, "timeout_ms": timeout_ms,
+    }).encode()
+    req = urllib.request.Request(
+        f"{MYWANT_API}/api/v1/web-wants/browser-run",
+        data=payload,
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    with urllib.request.urlopen(req, timeout=(timeout_ms / 1000) + 10) as r:
+        data = json.loads(r.read())
+    if data.get("error"):
+        raise RuntimeError(data["error"])
+    return data.get("result", {})
 
 
 def report_progress(percentage, message=""):
@@ -42,40 +61,74 @@ def load_cache() -> list[dict]:
     return json.loads(p.read_text(encoding="utf-8"))
 
 
-def mark_email_read(page, email: dict) -> None:
+def xpath_literal(s: str) -> str:
+    """XPath 1.0 has no string-literal escape, so a value containing both
+    quote types needs the concat() trick — same problem CSS/SQL string
+    literals have, just without a backslash escape to fall back on."""
+    if "'" not in s:
+        return f"'{s}'"
+    if '"' not in s:
+        return f'"{s}"'
+    parts = s.split("'")
+    return "concat(" + ", \"'\", ".join(f"'{p}'" for p in parts) + ")"
+
+
+def mark_email_read(email: dict) -> None:
     subject = email["subject"]
     thread_id = email.get("thread_id", "")
 
-    page.goto("https://mail.google.com/mail/u/0/#imp", wait_until="domcontentloaded", timeout=15000)
-
-    try:
-        page.wait_for_selector("div[role='main']", timeout=10000)
-    except PlaywrightTimeout:
-        error_out("Gmailの読み込みがタイムアウトしました。")
-
-    clicked = False
+    # The clickable target is the row's div[role='link'] (confirmed via the
+    # row's outerHTML — <td><div class="xS" role="link">...), NOT the <tr>
+    # itself: a programmatic .click() dispatches an event that only bubbles
+    # UP through ancestors, so clicking the <tr> never reaches a handler on
+    # this descendant div (same class of bug fixed in smartgolf-book's room
+    # selection — see build_booking_steps's doc comment). thread_id also
+    # lives on the subject span (span.bqe/span[data-thread-id]), not the
+    # <tr>, confirmed via gmail-list-unread-plugin's own field extraction.
+    thread_row_xpath = (
+        "//tr[contains(concat(' ', @class, ' '), ' zE ')]"
+        f"[.//span[@data-thread-id={xpath_literal(thread_id)}]]//div[@role='link']"
+    )
+    subject_row_xpath = (
+        "//tr[contains(concat(' ', @class, ' '), ' zE ')]"
+        f"[.//span[contains(@class,'bqe') or contains(@class,'bog')][contains(., {xpath_literal(subject)})]]//div[@role='link']"
+    )
+    click_subject_fallback = [
+        {"type": "customStep", "name": "if", "parameters": {
+            "condition": {"selector_exists": f"xpath:{subject_row_xpath}"},
+            "then": [
+                {"type": "click", "selectors": [[f"xpath:{subject_row_xpath}"]]},
+                {"type": "customStep", "name": "setResult", "parameters": {"key": "clicked", "value": True}},
+            ],
+            "else": [
+                {"type": "customStep", "name": "setResult", "parameters": {"key": "clicked", "value": False}},
+            ],
+        }},
+    ]
 
     if thread_id:
-        row = page.query_selector(f"tr[data-thread-id='{thread_id}']")
-        if row:
-            row.click()
-            clicked = True
+        steps_by_row = [
+            {"type": "customStep", "name": "if", "parameters": {
+                "condition": {"selector_exists": f"xpath:{thread_row_xpath}"},
+                "then": [
+                    {"type": "click", "selectors": [[f"xpath:{thread_row_xpath}"]]},
+                    {"type": "customStep", "name": "setResult", "parameters": {"key": "clicked", "value": True}},
+                ],
+                "else": click_subject_fallback,
+            }},
+        ]
+    else:
+        steps_by_row = click_subject_fallback
 
-    if not clicked:
-        for row in page.query_selector_all("tr.zE"):
-            subj_el = row.query_selector("span.bqe, span.bog")
-            if subj_el and subject in subj_el.inner_text():
-                row.click()
-                clicked = True
-                break
+    result = browser_run("https://mail.google.com/mail/u/0/#imp", [
+        {"type": "waitForElement", "selectors": [["div[role='main']"]], "timeout": 10000},
+        *steps_by_row,
+        # 開けていれば既読になっている — 出なくても致命的ではないので待つだけ
+        {"type": "waitForElement", "selectors": [["div.a3s"]], "timeout": 8000},
+    ], timeout_ms=75000)
 
-    if not clicked:
+    if not result.get("clicked"):
         error_out(f"メール「{subject}」が見つかりませんでした。既読済みの可能性があります。")
-
-    try:
-        page.wait_for_selector("div.a3s", timeout=8000)
-    except PlaywrightTimeout:
-        pass  # 開けていれば既読になっている
 
 
 def main() -> None:
@@ -94,19 +147,9 @@ def main() -> None:
         valid = [e["no"] for e in emails]
         error_out(f"番号 {no} のメールが見つかりません。有効な番号: {valid}")
 
-    report_progress(20, "Connecting to browser")
-    with sync_playwright() as p:
-        try:
-            browser = p.chromium.connect_over_cdp(CDP_URL)
-        except Exception as e:
-            error_out(f"ブラウザに接続できません ({CDP_URL}): {e}")
-
-        context = browser.contexts[0] if browser.contexts else browser.new_context()
-        page = context.pages[0] if context.pages else context.new_page()
-
-        report_progress(40, f"Navigating to Gmail")
-        report_progress(60, f"Marking email #{no} as read: {target['subject'][:30]}")
-        mark_email_read(page, target)
+    report_progress(40, "Navigating to Gmail")
+    report_progress(60, f"Marking email #{no} as read: {target['subject'][:30]}")
+    mark_email_read(target)
 
     report_progress(100, "Done")
     print(json.dumps({
